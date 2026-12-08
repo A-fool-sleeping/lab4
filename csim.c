@@ -58,8 +58,64 @@ static void usage(const char *prog)
  */
 static void access_cache(uint64_t addr)
 {
-    (void)addr;
-    (void)tick;
+    uint64_t set_index = 0, tag = 0;
+    line_t *group;
+    int i, victim;
+    uint64_t oldest = 0;
+
+    /*
+     * Split the address into tag | set index | block offset.
+     *   - b == 64 uses every bit as the block offset, so tag and set are 0.
+     *   - s + b == 64 uses every bit as offset plus index, so tag is 0.
+     *   - s == 0 leaves a single set, so the index shift is skipped.
+     * These guards keep every shift below 64 bits.
+     */
+    if (b < 64) {
+        if (s > 0)
+            set_index = (addr >> b) & (((uint64_t)1 << s) - 1);
+        if (s + b < 64)
+            tag = addr >> (s + b);
+    }
+
+    group = cache + (size_t)set_index * (size_t)E;
+    tick++;
+
+    for (i = 0; i < E; i++) {
+        if (group[i].valid && group[i].tag == tag) {
+            group[i].last_used = tick;
+            hits++;
+            if (verbose)
+                printf(" hit");
+            return;
+        }
+    }
+
+    misses++;
+    for (i = 0; i < E; i++) {
+        if (!group[i].valid) {
+            group[i].valid = 1;
+            group[i].tag = tag;
+            group[i].last_used = tick;
+            if (verbose)
+                printf(" miss");
+            return;
+        }
+    }
+
+    /* Every line holds a different tag, so one of them has to go. */
+    victim = 0;
+    oldest = group[0].last_used;
+    for (i = 1; i < E; i++) {
+        if (group[i].last_used < oldest) {
+            oldest = group[i].last_used;
+            victim = i;
+        }
+    }
+    group[victim].tag = tag;
+    group[victim].last_used = tick;
+    evictions++;
+    if (verbose)
+        printf(" miss eviction");
 }
 
 /* replay - run every data access in the trace through the cache */

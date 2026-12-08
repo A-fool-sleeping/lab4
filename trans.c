@@ -22,6 +22,81 @@ int is_transpose(int M, int N, int A[N][M], int B[M][N]);
 char transpose_submit_desc[] = "Transpose submission";
 void transpose_submit(int M, int N, int A[N][M], int B[M][N])
 {
+    int i, k, bi, bj;
+    int v[8];
+
+    if (M == 32 && N == 32) {
+        /*
+         * 32x32: every row of A and of B is four blocks, and rows that
+         * differ by 8 land in the same four sets.  An 8x8 block therefore
+         * maps row i of A and column-block i of B onto the same sets, so
+         * one A row is read into eight registers before any B write.
+         */
+        for (bi = 0; bi < 32; bi += 8) {
+            for (bj = 0; bj < 32; bj += 8) {
+                for (i = bi; i < bi + 8; i++) {
+                    for (k = 0; k < 8; k++)
+                        v[k] = A[i][bj + k];
+                    for (k = 0; k < 8; k++)
+                        B[bj + k][i] = v[k];
+                }
+            }
+        }
+    } else if (M == 64 && N == 64) {
+        /*
+         * 64x64: a row is eight blocks, so eight consecutive rows of B
+         * cover only four sets and collide pairwise.  Split every 8x8
+         * block into 4x4 quadrants: move the top-right quadrant of A into
+         * the top-right of B as a staging area, then swap it with the
+         * bottom-left quadrant, which lands in its final place.
+         */
+        for (bi = 0; bi < 64; bi += 8) {
+            for (bj = 0; bj < 64; bj += 8) {
+                for (i = bi; i < bi + 4; i++) {
+                    for (k = 0; k < 8; k++)
+                        v[k] = A[i][bj + k];
+                    for (k = 0; k < 4; k++)
+                        B[bj + k][i] = v[k];
+                    for (k = 0; k < 4; k++)
+                        B[bj + k][i + 4] = v[4 + k];
+                }
+                for (i = bj; i < bj + 4; i++) {
+                    for (k = 0; k < 4; k++)
+                        v[k] = A[bi + 4 + k][i];
+                    for (k = 0; k < 4; k++)
+                        v[4 + k] = B[i][bi + 4 + k];
+                    for (k = 0; k < 4; k++)
+                        B[i][bi + 4 + k] = v[k];
+                    for (k = 0; k < 4; k++)
+                        B[i + 4][bi + k] = v[4 + k];
+                }
+                for (i = bj + 4; i < bj + 8; i++) {
+                    for (k = 0; k < 4; k++)
+                        v[k] = A[bi + 4 + k][i];
+                    for (k = 0; k < 4; k++)
+                        B[i][bi + 4 + k] = v[k];
+                }
+            }
+        }
+    } else {
+        /*
+         * Other sizes (61x67 in the grader): 17 rows by 4 columns tiles.
+         * Four columns keep the working set small and every A row read is
+         * reused by four B writes.
+         */
+        for (bi = 0; bi < N; bi += 17) {
+            for (bj = 0; bj < M; bj += 4) {
+                int ie = bi + 17 < N ? bi + 17 : N;
+                int je = bj + 4 < M ? bj + 4 : M;
+                for (i = bi; i < ie; i++) {
+                    for (k = bj; k < je; k++)
+                        v[k - bj] = A[i][k];
+                    for (k = bj; k < je; k++)
+                        B[k][i] = v[k - bj];
+                }
+            }
+        }
+    }
 }
 
 /*

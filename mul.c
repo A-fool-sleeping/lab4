@@ -22,6 +22,36 @@ int is_mul(int M, int N, int A[N][M], int B[M][N], int C[N][N]);
 char mul_submit_desc[] = "Multiply submission";
 void mul_submit(int M, int N, int A[N][M], int B[M][N], int C[N][N])
 {
+    int i, j, k, bi, bj, bk;
+    int acc[8];
+
+    /*
+     * C is blocked into 16x8 tiles, the k axis into strips of 8.  The eight
+     * values of one C row that belong to the current tile live in registers
+     * while k runs, so the 32 k steps touch one A block and one B block per
+     * step instead of re-reading C 32 times.
+     */
+    for (bi = 0; bi < N; bi += 16) {
+        for (bj = 0; bj < N; bj += 8) {
+            for (bk = 0; bk < M; bk += 8) {
+                int ie = bi + 16 < N ? bi + 16 : N;
+                int je = bj + 8 < N ? bj + 8 : N;
+                int ke = bk + 8 < M ? bk + 8 : M;
+
+                for (i = bi; i < ie; i++) {
+                    for (j = bj; j < je; j++)
+                        acc[j - bj] = (bk == 0) ? 0 : C[i][j];
+                    for (k = bk; k < ke; k++) {
+                        int a = A[i][k];
+                        for (j = bj; j < je; j++)
+                            acc[j - bj] += a * B[k][j];
+                    }
+                    for (j = bj; j < je; j++)
+                        C[i][j] = acc[j - bj];
+                }
+            }
+        }
+    }
 }
 
 /*
